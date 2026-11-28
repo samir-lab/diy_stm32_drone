@@ -92,7 +92,7 @@ void Int_PMW3901_Calibration(void)
         g_pmw3901_offset_y = 0;
     }
 
-    debug_printf("[PMW3901] Zero offset: x=%.2f, y=%.2f\r\n", g_pmw3901_offset_x, g_pmw3901_offset_y);
+    // debug_printf("[PMW3901] Zero offset: x=%.2f, y=%.2f\r\n", g_pmw3901_offset_x, g_pmw3901_offset_y);
 }
 
 

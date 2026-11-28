@@ -34,8 +34,6 @@ void App_Flight_Ctrl_Init(void)
 	Int_VL53L1X_Init();
     // 初始化PWM3901
     Int_PMW3901_Init();
-    
-    debug_printf("kd: %.2f\r\n", (float)(0.00002 * 10 / 0.006));
 }
 
 /**
