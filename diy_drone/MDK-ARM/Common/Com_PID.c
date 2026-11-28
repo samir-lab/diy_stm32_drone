@@ -18,6 +18,9 @@ void Com_PID_Reset(PID_Type *pid)
  */
 void Com_PID_Calc(PID_Type *pid)
 {
+    // 0.保存上一次误差值
+    pid->last_error = pid->error;
+
     // 1.计算误差值, 误差 = 测量值 - 目标值
     pid->error = pid->measure - pid->target;
 
@@ -25,19 +28,12 @@ void Com_PID_Calc(PID_Type *pid)
     pid->integral += pid->error;
 
     // 3.计算微分误差
-    if (pid->last_error == 0)
-    {
-        pid->last_error = pid->error;
-    }
     float diff = pid->error - pid->last_error;
 
     // 4.计算输出
     pid->output = (pid->kp * pid->error) // 比例部分
                   + (pid->ki * pid->integral * pid->dt) // 积分部分
                   + (pid->kd * diff / pid->dt); // 微分部分
-
-    // 5.保存上一次误差值
-    pid->last_error = pid->error;
 }
 
 /**
