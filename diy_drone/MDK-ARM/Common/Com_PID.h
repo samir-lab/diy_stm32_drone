@@ -18,6 +18,12 @@ typedef struct
 } PID_Type;
 
 /**
+ * @description: 重置PID结构体
+ * @param {PID_Type} *pid PID结构体指针
+ */
+void Com_PID_Reset(PID_Type *pid);
+
+/**
  * @description: 单次PID计算
  * @param {PID_Type} *pid PID结构体指针
  */

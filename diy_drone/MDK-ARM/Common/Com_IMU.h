@@ -21,7 +21,7 @@ extern float Gyro_Gr;
 /**
  * @brief 互补解算姿态
  */
-void Com_IMU_Calc_Pose_By_Complementary(Gyro_Accel_Data_Type *gyro_accel_data, Euler_Angle_Type *euler_angle);
+void Com_IMU_Calc_Pose_By_Complementary(Gyro_Accel_Data_Type *gyro_accel_data, Euler_Angle_Type *euler_angle, float dt);
 
 /**
  * @brief 四元数解算姿态

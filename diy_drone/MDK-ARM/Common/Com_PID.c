@@ -1,6 +1,18 @@
 #include "Com_PID.h"
 
 /**
+ * @description: 重置PID结构体
+ * @param {PID_Type} *pid PID结构体指针
+ */
+void Com_PID_Reset(PID_Type *pid)
+{
+	pid->error = 0;
+	pid->integral = 0;
+	pid->last_error = 0;
+	pid->output = 0;
+}
+
+/**
  * @description: 单次PID计算
  * @param {PID_Type} *pid PID结构体指针
  */

@@ -4,14 +4,14 @@
  * @brief 简单互补解算姿态
  */
 float gyro_z_sum = 0;
-void Com_IMU_Calc_Pose_By_Complementary(Gyro_Accel_Data_Type *gyro_accel_data, Euler_Angle_Type *euler_angle)
+void Com_IMU_Calc_Pose_By_Complementary(Gyro_Accel_Data_Type *gyro_accel_data, Euler_Angle_Type *euler_angle, float dt)
 {
     // 俯仰角，横滚角 => 加速度解算
     euler_angle->pitch = atan2(gyro_accel_data->accel.accel_x, gyro_accel_data->accel.accel_z) / 3.1415926 * 180;
 	euler_angle->roll = atan2(gyro_accel_data->accel.accel_y, gyro_accel_data->accel.accel_z) / 3.1415926 * 180;
 	// 偏航角 => 角速度积分解算，积分时间为6ms
     // 16为ADC的值转换为°/s => 量程是2000°/s
-    gyro_z_sum += (gyro_accel_data->gyro.gyro_z * 2000.0 / 32768.0) * 0.006;
+    gyro_z_sum += (gyro_accel_data->gyro.gyro_z * 2000.0 / 32768.0) * dt;
 	euler_angle->yaw = gyro_z_sum;
 }
 

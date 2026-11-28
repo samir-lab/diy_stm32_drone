@@ -136,7 +136,7 @@ void Int_PMW3901_Init(void)
  * @brief 获取PMW3901运动数据
  * @param data 结构体输出
  */
-uint8_t PMW3901_DEAD_ZONE = 10;
+uint8_t PMW3901_DEAD_ZONE = 5;
 uint8_t PMW3901_SIMPLE_THRESHOLD = 255;
 void Int_PMW3901_Get_Data(PMW3901_Data_Type *data)
 {

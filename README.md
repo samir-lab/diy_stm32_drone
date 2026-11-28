@@ -58,4 +58,4 @@ PS：阻容类可在立创商城购买，其他元件在淘宝购买即可。
 
 有兴趣的小伙伴欢迎一起参与，一起学习，一起进步！
 
-<img src="./Res/VX群.jfif" width="450" height="auto" />
+<img src="./assets/VX群.jfif" width="450" height="auto" />

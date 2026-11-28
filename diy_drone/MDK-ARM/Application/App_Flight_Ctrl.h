@@ -10,8 +10,10 @@
 #include "Int_Motor.h"
 #include "Int_VL53L1X.h"
 #include "Int_PMW3901.h"
+#include <math.h>
 
-#define LOW_PASS_WEIGHT 0.15
+#define LOW_PASS_WEIGHT             0.15f
+#define DT                          0.006f
 
 /**
  * @brief 初始化飞行控制相关的模块
@@ -34,10 +36,9 @@ void App_Flight_Ctrl_PID_MPU6050(void);
 void App_Flight_Ctrl_PID_VL53LX(void);
 
 /**
- * @brief PID控制，根据PMW3901光流数据计算出PID目标值
+ * @brief 悬停姿态PID控制
  */
-void App_Flight_Ctrl_PID_PMW3901(void);
-
+void App_Flight_Ctrl_PID_Hover(void);
 /**
  * @brief 电机控制
  */

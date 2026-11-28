@@ -105,10 +105,10 @@ void App_Calc_Euler_Angle(void)
     // 4.1.5 卡尔曼姿态评估，动态性能好，模型复杂，计算量大，理论复杂，参数难调
     
     // 互补解算
-    // Com_IMU_Calc_Pose_By_Complementary(&gyro_accel_data, &euler_angle);
+    // Com_IMU_Calc_Pose_By_Complementary(&gyro_accel_data, &euler_angle, DT);
 
     // 四元数解算
-    Com_IMU_Get_Euler_Angle(&gyro_accel_data, &euler_angle, 0.006);
+    Com_IMU_Get_Euler_Angle(&gyro_accel_data, &euler_angle, DT);
 
     // debug_printf(":%.2f, %.2f, %.2f\n",
     //         euler_angle.roll, 
@@ -141,23 +141,33 @@ void App_Flight_Ctrl_Get_Euler_Angle(void)
  * @brief PID控制，根据欧拉角计算出PID目标值
  * @note PID调参是先调内环，再调外环
  */
-
 // 俯仰角 => 外环PID参数
-PID_Type pid_pitch_out = {.kp = 0.0, .ki = 0.0, .kd = 16};
+PID_Type pid_pitch_out = {.kp = 0.0, .ki = 0.0, .kd = 16, .dt = DT};
 // 俯仰角 => 内环PID参数
-PID_Type pid_pitch_in = {.kp = 0.8, .ki = 0.0, .kd = 26};
+PID_Type pid_pitch_in = {.kp = 0.8, .ki = 0.0, .kd = 26, .dt = DT};
 
 // 横滚角 => 外环PID参数
-PID_Type pid_roll_out = {.kp = 0.0, .ki = 0.0, .kd = 16};
+PID_Type pid_roll_out = {.kp = 0.0, .ki = 0.0, .kd = 16, .dt = DT};
 // 横滚角 => 内环PID参数
-PID_Type pid_roll_in = {.kp = 0.8, .ki = 0.0, .kd = 26};
+PID_Type pid_roll_in = {.kp = 0.8, .ki = 0.0, .kd = 26, .dt = DT};
 
 // 偏航角 => 外环PID参数
-PID_Type pid_yaw_out = {.kp = 0.0, .ki = 0.0, .kd = 0.0};
+PID_Type pid_yaw_out = {.kp = 0.0, .ki = 0.0, .kd = 0.0, .dt = DT};
 // 偏航角 => 内环PID参数
-PID_Type pid_yaw_in = {.kp = -1.4, .ki = 0.0, .kd = 18};
+PID_Type pid_yaw_in = {.kp = -1.4, .ki = 0.0, .kd = 18, .dt = DT};
 void App_Flight_Ctrl_PID_MPU6050(void)
 {
+    if(flight_state == FLIGHT_FIX_POSITION)
+    {
+        Com_PID_Reset(&pid_pitch_out);
+        Com_PID_Reset(&pid_pitch_in);
+        Com_PID_Reset(&pid_roll_out);
+        Com_PID_Reset(&pid_roll_in);
+        Com_PID_Reset(&pid_yaw_out);
+        Com_PID_Reset(&pid_yaw_in);
+        // 悬停状态走融合PID控制
+        return;
+    }
     // 俯仰角kp取遥控器值
     pid_pitch_out.kp = -1 * (remote_ctrl_data.pid_p_pitch / 100.0);
     // 横滚角kp取遥控器值
@@ -207,18 +217,18 @@ void App_Flight_Ctrl_PID_MPU6050(void)
 /**
  * @brief PID控制，根据VL53LX激光测距计算出PID目标值
  */
-PID_Type pid_fixed_height = {.kp = -0.4, .ki = 0.0, .kd = 26};
+PID_Type pid_fixed_height = {.kp = -0.4, .ki = 0.0, .kd = 26, .dt = DT};
 void App_Flight_Ctrl_PID_VL53LX(void)
 {
 	if(flight_state != FLIGHT_FIX_HEIGHT && flight_state != FLIGHT_FIX_POSITION)
 	{
-        pid_fixed_height.output = 0;
+        Com_PID_Reset(&pid_fixed_height);
         return;
     }
     uint8_t is_data_ready = Int_VL53L1X_Is_Data_Ready();
     if (is_data_ready == 0)
     {
-        pid_fixed_height.output = 0;
+        Com_PID_Reset(&pid_fixed_height);
         return;
     }
     
@@ -232,43 +242,36 @@ void App_Flight_Ctrl_PID_VL53LX(void)
     // debug_printf(":%d, %d, %.2f\n", fixed_height_target, curr_distance, pid_fixed_height.output);
 }
 
-
 /**
- * @brief PID控制，根据PMW3901光流数据计算出PID目标值
+ * @brief 悬停姿态PID控制
  */
-PID_Type pid_fixed_pos_x = {.kp = 4.98, .ki = 0.0, .kd = 16};
-PID_Type pid_fixed_pos_y = {.kp = 4.98, .ki = 0.0, .kd = 16};
 PMW3901_Data_Type position_data = {0};
-void App_Flight_Ctrl_PID_PMW3901(void)
+// 俯仰角
+PID_Type pid_hover_pitch_out = {.kp = 0.0, .ki = 0.0, .kd = 16, .dt = DT};
+PID_Type pid_hover_pitch_in = {.kp = 0.8, .ki = 0.0, .kd = 26, .dt = DT};
+// 横滚角
+PID_Type pid_hover_roll_out = {.kp = 0.0, .ki = 0.0, .kd = 16, .dt = DT};
+PID_Type pid_hover_roll_in = {.kp = 0.8, .ki = 0.0, .kd = 26, .dt = DT};
+// 偏航角
+PID_Type pid_hover_yaw_out = {.kp = 0.0, .ki = 0.0, .kd = 0.0, .dt = DT};
+PID_Type pid_hover_yaw_in = {.kp = -1.4, .ki = 0.0, .kd = 18, .dt = DT};
+void App_Flight_Ctrl_PID_Hover(void)
 {
     if (flight_state != FLIGHT_FIX_POSITION)
-	{
-        pid_fixed_pos_x.output = 0;
-        pid_fixed_pos_y.output = 0;
+    {
+        Com_PID_Reset(&pid_hover_pitch_out);
+        Com_PID_Reset(&pid_hover_pitch_in);
+        Com_PID_Reset(&pid_hover_roll_out);
+        Com_PID_Reset(&pid_hover_roll_in);
+        Com_PID_Reset(&pid_hover_yaw_out);
+        Com_PID_Reset(&pid_hover_yaw_in);
         return;
     }
 
-    // 读取光流数据，使用 delta_x / delta_y 作为位置漂移误差
     Int_PMW3901_Get_Data(&position_data);
+    // TODO
 
-    if(position_data.delta_x == 0 && position_data.delta_y == 0)
-    {
-        pid_fixed_pos_x.output = 0;
-        pid_fixed_pos_y.output = 0;
-		return;
-    }
-
-    pid_fixed_pos_x.target = 0.0f;
-    pid_fixed_pos_x.measure = position_data.delta_x;
-    Com_PID_Calc(&pid_fixed_pos_x);
-
-    pid_fixed_pos_y.target = 0.0f;
-    pid_fixed_pos_y.measure = position_data.delta_y;
-    Com_PID_Calc(&pid_fixed_pos_y);
-
-    // debug_printf(":%d, %d, %.2f, %.2f\n", position_data.delta_x, position_data.delta_y, pid_fixed_pos_x.output, pid_fixed_pos_y.output);
 }
-
 
 static void App_Flight_Locked_Posture(void)
 {
@@ -276,6 +279,14 @@ static void App_Flight_Locked_Posture(void)
     left_bottom_motor.speed = 0;
     right_top_motor.speed = 0;
     right_bottom_motor.speed = 0;
+}
+
+static void App_Flight_Decelerate_Posture(void)
+{
+    left_top_motor.speed -= 1;
+    left_bottom_motor.speed -= 1;
+    right_top_motor.speed -= 1;
+    right_bottom_motor.speed -= 1;
 }
 
 /**
@@ -307,7 +318,6 @@ static void App_Flight_Balanced_Posture(void)
  */
 static void App_Flight_Fixed_Height_Posture(void)
 {
-    App_Flight_Balanced_Posture();
 	left_top_motor.speed += pid_fixed_height.output;
     left_bottom_motor.speed += pid_fixed_height.output;
     right_top_motor.speed += pid_fixed_height.output;
@@ -319,11 +329,22 @@ static void App_Flight_Fixed_Height_Posture(void)
  */
 static void App_Flight_Fixed_Position_Posture(void)
 {
-    App_Flight_Fixed_Height_Posture();
-	left_top_motor.speed = left_top_motor.speed + pid_fixed_pos_x.output + pid_fixed_pos_y.output;
-    left_bottom_motor.speed = left_bottom_motor.speed + pid_fixed_pos_x.output - pid_fixed_pos_y.output;
-    right_top_motor.speed = right_top_motor.speed - pid_fixed_pos_x.output + pid_fixed_pos_y.output;
-    right_bottom_motor.speed = right_bottom_motor.speed -pid_fixed_pos_x.output - pid_fixed_pos_y.output;
+    left_top_motor.speed = remote_ctrl_data.throttle 
+                            + pid_hover_pitch_in.output 
+                            - pid_hover_roll_in.output
+                            - pid_hover_yaw_in.output;
+    left_bottom_motor.speed = remote_ctrl_data.throttle 
+                                - pid_hover_pitch_in.output 
+                                - pid_hover_roll_in.output
+                                + pid_hover_yaw_in.output;
+    right_top_motor.speed = remote_ctrl_data.throttle 
+                                + pid_hover_pitch_in.output 
+                                + pid_hover_roll_in.output
+                                + pid_hover_yaw_in.output;
+    right_bottom_motor.speed = remote_ctrl_data.throttle 
+                                - pid_hover_pitch_in.output 
+                                + pid_hover_roll_in.output
+                                - pid_hover_yaw_in.output;
 }
 
 
@@ -346,16 +367,16 @@ void App_Flight_Ctrl_Motor(void)
         case FLIGHT_FIX_POSITION:
             // 定点悬停
             App_Flight_Fixed_Position_Posture();
+            App_Flight_Fixed_Height_Posture();
             break;
         case FLIGHT_FIX_HEIGHT:
             // 定高状态
+            App_Flight_Balanced_Posture();
             App_Flight_Fixed_Height_Posture();
             break;
         case FLIGHT_FAULT:
-            left_top_motor.speed -= 1;
-			left_bottom_motor.speed -= 1;
-			right_top_motor.speed -= 1;
-			right_bottom_motor.speed -= 1;
+            // 故障状态
+            App_Flight_Decelerate_Posture();
             break;
         default:
             break;

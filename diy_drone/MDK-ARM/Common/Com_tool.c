@@ -17,3 +17,10 @@ int16_t Com_Tool_Limit(int16_t value, int16_t min, int16_t max){
         return value;
     }
 }
+
+float Com_Tool_FLOAT_Limit(float value, float limit)
+{
+    if (value > limit) return limit;
+    if (value < -limit) return -limit;
+    return value;
+}
