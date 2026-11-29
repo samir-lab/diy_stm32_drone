@@ -19,7 +19,7 @@ uint8_t App_Receive_Data(void)
     {
         retry_count++;
         res = Int_SI24R1_RxPacket(comm_rx_buffer);
-        vTaskDelay(10);
+        vTaskDelay(6);
     } while (res == 1 && retry_count < MAX_RETRY_COUNT);
 
     if(res == 1)
@@ -132,8 +132,8 @@ void App_Send_Data(void)
     {
         retry_count++;
         res = Int_SI24R1_TxPacket(comm_tx_buffer);
-        vTaskDelay(10);
-    } while (res == 1 && retry_count < MAX_RETRY_COUNT);
+        vTaskDelay(6);
+    } while (res == 1 && retry_count < 10);
     
     // 发送完成，转为接收模式
 	Int_SI24R1_RX_Mode();

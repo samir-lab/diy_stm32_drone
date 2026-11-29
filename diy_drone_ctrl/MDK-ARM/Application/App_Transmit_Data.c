@@ -9,8 +9,8 @@ Remote_Ctrl_Data_Type remote_ctrl_data = {
     .shutdown = 0,
     .fixed_height = 0,
     .fixed_position = 0,
-    .pid_p_pitch = 0,
-    .pid_p_roll = 0,
+    .pid_p_pitch = 245,
+    .pid_p_roll = 245,
 };
 // 接收到飞控数据
 Flight_Ctrl_Data_Type flight_ctrl_data;

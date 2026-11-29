@@ -144,17 +144,17 @@ void App_Flight_Ctrl_Get_Euler_Angle(void)
 // 俯仰角 => 外环PID参数
 PID_Type pid_pitch_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
 // 俯仰角 => 内环PID参数
-PID_Type pid_pitch_in = {.kp = 0.24, .ki = 0.0, .kd = 0.02, .dt = DT};
+PID_Type pid_pitch_in = {.kp = 0.7, .ki = 0.0, .kd = 0.04, .dt = DT};
 
 // 横滚角 => 外环PID参数
 PID_Type pid_roll_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
 // 横滚角 => 内环PID参数
-PID_Type pid_roll_in = {.kp = 0.24, .ki = 0.0, .kd = 0.02, .dt = DT};
+PID_Type pid_roll_in = {.kp = 0.7, .ki = 0.0, .kd = 0.04, .dt = DT};
 
 // 偏航角 => 外环PID参数
 PID_Type pid_yaw_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
 // 偏航角 => 内环PID参数
-PID_Type pid_yaw_in = {.kp = -1.4, .ki = 0.0, .kd = 0.0, .dt = DT};
+PID_Type pid_yaw_in = {.kp = -1.2, .ki = 0.0, .kd = 0.06, .dt = DT};
 void App_Flight_Ctrl_PID_MPU6050(void)
 {
     if(flight_state == FLIGHT_FIX_POSITION)
@@ -217,7 +217,7 @@ void App_Flight_Ctrl_PID_MPU6050(void)
 /**
  * @brief PID控制，根据VL53LX激光测距计算出PID目标值
  */
-PID_Type pid_fixed_height = {.kp = -0.4, .ki = 0.0, .kd = 0, .dt = DT};
+PID_Type pid_fixed_height = {.kp = -0.35, .ki = 0.0, .kd = 0.02, .dt = DT};
 void App_Flight_Ctrl_PID_VL53LX(void)
 {
 	if(flight_state != FLIGHT_FIX_HEIGHT && flight_state != FLIGHT_FIX_POSITION)
@@ -248,13 +248,13 @@ void App_Flight_Ctrl_PID_VL53LX(void)
 PMW3901_Data_Type position_data = {0};
 // 俯仰角
 PID_Type pid_hover_pitch_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
-PID_Type pid_hover_pitch_in = {.kp = 0.8, .ki = 0.0, .kd = 0, .dt = DT};
+PID_Type pid_hover_pitch_in = {.kp = 0.7, .ki = 0.0, .kd = 0.04, .dt = DT};
 // 横滚角
 PID_Type pid_hover_roll_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
-PID_Type pid_hover_roll_in = {.kp = 0.8, .ki = 0.0, .kd = 0, .dt = DT};
+PID_Type pid_hover_roll_in = {.kp = 0.7, .ki = 0.0, .kd = 0.04, .dt = DT};
 // 偏航角
 PID_Type pid_hover_yaw_out = {.kp = 0.0, .ki = 0.0, .kd = 0, .dt = DT};
-PID_Type pid_hover_yaw_in = {.kp = -1.4, .ki = 0.0, .kd = 0, .dt = DT};
+PID_Type pid_hover_yaw_in = {.kp = -1.2, .ki = 0.0, .kd = 0.06, .dt = DT};
 void App_Flight_Ctrl_PID_Hover(void)
 {
     if (flight_state != FLIGHT_FIX_POSITION)

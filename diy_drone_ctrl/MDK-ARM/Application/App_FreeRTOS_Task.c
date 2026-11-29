@@ -39,9 +39,9 @@ void App_FreeRTOS_Start(void)
 {
     // 1. 创建任务
     xTaskCreate(power_task, "power_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_HIGHEST, &power_task_handle);
-    xTaskCreate(comm_task, "comm_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_HIGH, &comm_task_handle);
+    xTaskCreate(comm_task, "comm_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_HIGHEST, &comm_task_handle);
+    xTaskCreate(joystick_task, "joystick_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_HIGH, &joystick_task_handle);
     xTaskCreate(key_task, "key_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_MEDIUM, &key_task_handle);
-    xTaskCreate(joystick_task, "joystick_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_MEDIUM, &joystick_task_handle);
     xTaskCreate(oled_task, "oled_task", DEFAULT_TASK_STACK_SIZE, NULL, TASK_PRIORITY_MEDIUM, &oled_task_handle);
 
     // 2. 启动调度器
