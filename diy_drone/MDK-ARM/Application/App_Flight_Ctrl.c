@@ -206,59 +206,24 @@ void App_Flight_Ctrl_PID_MPU6050(void)
 /**
  * @brief PID控制，根据VL53LX激光测距计算出PID目标值
  */
-PID_Type pid_fixed_height = {.kp = -0.4, .ki = 0.0, .kd = 0, .dt = DT};
-// 高度预估值（俯仰角度补偿后的预估值，单位m）
-static float estimated_height_m = 0.0f;
-/**
- * 计算高度预估值
- */
-static void App_Flight_Update_Height_Estimate(void)
-{
-    if (Int_VL53L1X_Is_Data_Ready() == 0)
-        return;
-
-    uint16_t distance_mm = Int_VL53L1X_Get_Distance();
-    if (distance_mm < 50 || distance_mm > 4000)
-        return;
-
-    float roll_rad = euler_angle.roll * DEG_TO_RAD;
-    float pitch_rad = euler_angle.pitch * DEG_TO_RAD;
-    float tilt_cos = cosf(roll_rad) * cosf(pitch_rad);
-    if (tilt_cos < 0.5f)
-        return;
-
-    float height_m = ((float)distance_mm * tilt_cos) / 1000.0f;
-    if (estimated_height_m == 0.0f)
-    {
-        estimated_height_m = height_m;
-        return;
-    }
-
-    // 防止异常跳变污染光流尺度和高度估计。
-    if (fabsf(height_m - estimated_height_m) > 0.50f)
-        return;
-
-    estimated_height_m = Common_Filter_LowPassf(height_m, estimated_height_m, 0.20f);
-}
-
+PID_Type pid_fixed_height = {.kp = -0.4, .ki = 0.0, .kd = 0.0, .dt = DT};
 void App_Flight_Ctrl_PID_VL53LX(void)
 {
 	if(flight_state != FLIGHT_FIX_HEIGHT && flight_state != FLIGHT_FIX_POSITION)
 	{
         Com_PID_Reset(&pid_fixed_height);
-        estimated_height_m = 0.0f;
         return;
     }
 
-    App_Flight_Update_Height_Estimate();
-    if (estimated_height_m < 0.08f)
-    {
-        Com_PID_Reset(&pid_fixed_height);
+    if(!Int_VL53L1X_Is_Data_Ready()){
+        pid_fixed_height.output = 0.0f;
         return;
     }
+    
 
+    uint16_t curr_height = Int_VL53L1X_Get_Distance();
     pid_fixed_height.target = (float)fixed_height_target;
-	pid_fixed_height.measure = estimated_height_m * 1000.0f;
+	pid_fixed_height.measure = (float)curr_height;
 
     Com_PID_Calc(&pid_fixed_height);
 
@@ -284,6 +249,7 @@ static float hover_target_y = 0.0f;
 static float hover_yaw_target = 0.0f;
 static float hover_velocity_x = 0.0f;
 static float hover_velocity_y = 0.0f;
+static float estimated_height_m = 0.0f;
 
 PMW3901_Data_Type position_data = {0};
 
@@ -332,6 +298,35 @@ static void App_Flight_Reset_Hover(void)
     Com_PID_Reset(&pid_hover_roll_in);
     Com_PID_Reset(&pid_hover_yaw_out);
     Com_PID_Reset(&pid_hover_yaw_in);
+}
+
+static void App_Flight_Update_Height_Estimate(void)
+{
+    if (Int_VL53L1X_Is_Data_Ready() == 0)
+        return;
+
+    uint16_t distance_mm = Int_VL53L1X_Get_Distance();
+    if (distance_mm < 50 || distance_mm > 4000)
+        return;
+
+    float roll_rad = euler_angle.roll * DEG_TO_RAD;
+    float pitch_rad = euler_angle.pitch * DEG_TO_RAD;
+    float tilt_cos = cosf(roll_rad) * cosf(pitch_rad);
+    if (tilt_cos < 0.5f)
+        return;
+
+    float height_m = ((float)distance_mm * tilt_cos) / 1000.0f;
+    if (estimated_height_m == 0.0f)
+    {
+        estimated_height_m = height_m;
+        return;
+    }
+
+    // 防止异常跳变污染光流尺度和高度估计。
+    if (fabsf(height_m - estimated_height_m) > 0.50f)
+        return;
+
+    estimated_height_m = Common_Filter_LowPassf(height_m, estimated_height_m, 0.20f);
 }
 
 static uint8_t App_Flight_Update_Optical_Flow(void)
