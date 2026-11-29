@@ -17,6 +17,8 @@ typedef struct
 
 int16_t Common_Filter_LowPass(int16_t input, int16_t pre_output, float weight);
 
+float Common_Filter_LowPassf(float input, float pre_output, float weight);
+
 double Common_Filter_Kalman(KalmanFilter_Type *kf, double input);
 
 #endif // __COM_FILTER_H__

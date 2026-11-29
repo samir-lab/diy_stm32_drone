@@ -15,6 +15,8 @@
 #define LOW_PASS_WEIGHT             0.15f
 #define DT                          0.006f
 
+#define DEG_TO_RAD                  0.01745329f // 3.1415926f / 180.0f
+
 /**
  * @brief 初始化飞行控制相关的模块
  */
@@ -39,6 +41,7 @@ void App_Flight_Ctrl_PID_VL53LX(void);
  * @brief 悬停姿态PID控制
  */
 void App_Flight_Ctrl_PID_Hover(void);
+
 /**
  * @brief 电机控制
  */

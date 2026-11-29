@@ -89,14 +89,18 @@ void flight_ctrl_task(void *args)
         // 1.获取加速度和角速度解算后的欧拉角
         App_Flight_Ctrl_Get_Euler_Angle();
 
-        // 2.陀螺仪串级PID控制
-        App_Flight_Ctrl_PID_MPU6050();
-
-        // 3.VL53LX激光测距PID控制
-        App_Flight_Ctrl_PID_VL53LX();
-
-        // 4.悬停姿态PID控制
-        App_Flight_Ctrl_PID_Hover();
+        if(flight_state == FLIGHT_FIX_POSITION)
+        {
+            // 2.悬停姿态PID控制
+            App_Flight_Ctrl_PID_Hover();
+        }
+        else
+        {
+            // 3.陀螺仪串级PID控制
+            App_Flight_Ctrl_PID_MPU6050();
+            // 4.VL53LX激光测距PID控制
+            App_Flight_Ctrl_PID_VL53LX();
+        }
 
         // 5.电机控制
         App_Flight_Ctrl_Motor();

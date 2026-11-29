@@ -11,6 +11,10 @@ int16_t Common_Filter_LowPass(int16_t input, int16_t pre_output, float weight)
     return (int16_t)(weight * input + (1 - weight) * pre_output);
 }
 
+float Common_Filter_LowPassf(float input, float pre_output, float weight)
+{
+    return weight * pre_output + (1.0f - weight) * input;
+}
 
 /**
  * 卡尔曼滤波算法介绍：
