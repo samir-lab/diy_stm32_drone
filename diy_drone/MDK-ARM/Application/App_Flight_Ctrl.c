@@ -249,7 +249,6 @@ static float hover_target_y = 0.0f;
 static float hover_yaw_target = 0.0f;
 static float hover_velocity_x = 0.0f;
 static float hover_velocity_y = 0.0f;
-static float estimated_height_m = 0.0f;
 
 PMW3901_Data_Type position_data = {0};
 
@@ -290,8 +289,6 @@ static void App_Flight_Reset_Hover(void)
     pmw_last_tick = 0;
     pmw_frame_dt = DT;
 
-    estimated_height_m = 0.0f;
-
     Com_PID_Reset(&pid_hover_pitch_out);
     Com_PID_Reset(&pid_hover_pitch_in);
     Com_PID_Reset(&pid_hover_roll_out);
@@ -300,34 +297,6 @@ static void App_Flight_Reset_Hover(void)
     Com_PID_Reset(&pid_hover_yaw_in);
 }
 
-static void App_Flight_Update_Height_Estimate(void)
-{
-    if (Int_VL53L1X_Is_Data_Ready() == 0)
-        return;
-
-    uint16_t distance_mm = Int_VL53L1X_Get_Distance();
-    if (distance_mm < 50 || distance_mm > 4000)
-        return;
-
-    float roll_rad = euler_angle.roll * DEG_TO_RAD;
-    float pitch_rad = euler_angle.pitch * DEG_TO_RAD;
-    float tilt_cos = cosf(roll_rad) * cosf(pitch_rad);
-    if (tilt_cos < 0.5f)
-        return;
-
-    float height_m = ((float)distance_mm * tilt_cos) / 1000.0f;
-    if (estimated_height_m == 0.0f)
-    {
-        estimated_height_m = height_m;
-        return;
-    }
-
-    // 防止异常跳变污染光流尺度和高度估计。
-    if (fabsf(height_m - estimated_height_m) > 0.50f)
-        return;
-
-    estimated_height_m = Common_Filter_LowPassf(height_m, estimated_height_m, 0.20f);
-}
 
 static uint8_t App_Flight_Update_Optical_Flow(void)
 {
@@ -385,8 +354,10 @@ static uint8_t App_Flight_Update_Optical_Flow(void)
     if (position_data.squal < 20)
         return 0;
 
-    if (estimated_height_m < 0.08f || estimated_height_m > 4.0f)
+    if (!Int_VL53L1X_Is_Data_Ready())
         return 0;
+
+    float curr_height_m = Int_VL53L1X_Get_Distance() * 0.001f;
 
     float gyro_x_dps = (gyro_accel_data.gyro.gyro_x / 16.384f);
     float gyro_y_dps = (gyro_accel_data.gyro.gyro_y / 16.384f);
@@ -396,13 +367,13 @@ static uint8_t App_Flight_Update_Optical_Flow(void)
 
     // 位移增量除以真实帧周期，得到水平速度。
     float raw_vx = ((float)position_data.delta_x / pmw_frame_dt)
-                 * PMW3901_FLOW_SCALE_X * estimated_height_m;
+                 * PMW3901_FLOW_SCALE_X * curr_height_m;
     float raw_vy = ((float)position_data.delta_y / pmw_frame_dt)
-                 * PMW3901_FLOW_SCALE_Y * estimated_height_m;
+                 * PMW3901_FLOW_SCALE_Y * curr_height_m;
 
     // 减去俯仰、横滚角速度在传感器平面产生的光流。
-    float velocity_x = raw_vx - gyro_y_rps * estimated_height_m;
-    float velocity_y = raw_vy - gyro_x_rps * estimated_height_m;
+    float velocity_x = raw_vx - gyro_y_rps * curr_height_m;
+    float velocity_y = raw_vy - gyro_x_rps * curr_height_m;
 
     hover_velocity_x = Common_Filter_LowPassf(velocity_x, hover_velocity_x, HOVER_VEL_FILTER_WEIGHT);
     hover_velocity_y = Common_Filter_LowPassf(velocity_y, hover_velocity_y, HOVER_VEL_FILTER_WEIGHT);
@@ -457,7 +428,6 @@ static void App_Flight_Update_Manual_Position_Target(void)
  */
 void App_Flight_Ctrl_PID_Hover(void)
 {
-    App_Flight_Update_Height_Estimate();
     App_Flight_Update_Manual_Position_Target();
 
     uint8_t optical_status = App_Flight_Update_Optical_Flow();
