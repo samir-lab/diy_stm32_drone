@@ -98,9 +98,9 @@ void flight_ctrl_task(void *args)
         {
             // 3.陀螺仪串级PID控制
             App_Flight_Ctrl_PID_MPU6050();
-            // 4.VL53LX激光测距PID控制
-            App_Flight_Ctrl_PID_VL53LX();
         }
+        // 4.VL53LX激光测距PID控制
+        App_Flight_Ctrl_PID_VL53LX();
 
         // 5.电机控制
         App_Flight_Ctrl_Motor();
