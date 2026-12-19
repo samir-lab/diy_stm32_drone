@@ -24,3 +24,26 @@ float Com_Tool_FLOAT_Limit(float value, float limit)
     if (value < -limit) return -limit;
     return value;
 }
+
+void Com_Tool_mean_f32(float * pSrc, uint32_t blockSize, float * pResult)
+{
+  float sum = 0.0f;                          /* Temporary result storage */
+  uint32_t blkCnt;                               /* loop counter */
+
+  /* Loop over blockSize number of values */
+  blkCnt = blockSize;
+
+
+  while (blkCnt > 0U)
+  {
+    /* C = (A[0] + A[1] + A[2] + ... + A[blockSize-1]) */
+    sum += *pSrc++;
+
+    /* Decrement the loop counter */
+    blkCnt--;
+  }
+
+  /* C = (A[0] + A[1] + A[2] + ... + A[blockSize-1]) / blockSize  */
+  /* Store the result to the destination */
+  *pResult = sum / (float) blockSize;
+}

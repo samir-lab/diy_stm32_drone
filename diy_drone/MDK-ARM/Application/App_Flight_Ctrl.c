@@ -231,25 +231,36 @@ void App_Flight_Ctrl_PID_VL53LX(void)
 }
 
 /* ========================= 悬停状态估计与控制 ========================= */
+/** Flow measurement**/
+typedef struct {
+    uint32_t timestamp;
+    float dpixelx;  // Accumulated pixel count x
+    float dpixely;  // Accumulated pixel count y
+    float dpixel[2];  // Accumulated pixel count
+    float stdDevX;      // Measurement standard deviation
+    float stdDevY;      // Measurement standard deviation
+    float dt;           // Time during which pixels were accumulated
+} flowMeasurement_t;
+#define AVERAGE_HISTORY_LENGTH 4
+#define OUTLIER_LIMIT 100
+#define LP_CONSTANT 0.8f
+// #define USE_MA_SMOOTHING
+// #define USE_LP_FILTER
 
-#define PMW3901_FLOW_SCALE_X       0.0012f
-#define PMW3901_FLOW_SCALE_Y       0.0012f
-#define HOVER_VEL_FILTER_WEIGHT    0.25f
-#define HOVER_MAX_TILT_DEG         12.0f
-#define HOVER_MAX_YAW_RATE_DEG_S   45.0f
-#define HOVER_MANUAL_SPEED_M_S     0.18f
-#define HOVER_POSITION_CLAMP_M     2.0f
+#if defined(USE_MA_SMOOTHING)
+static struct {
+    float averageX[AVERAGE_HISTORY_LENGTH];
+    float averageY[AVERAGE_HISTORY_LENGTH];
+    uint8_t ptr;
+} pixelAverages;
+#endif
 
-// PMW3901原始位移需要用到的经验标定参数：raw_delta / dt * height * FLOW_SCALE
-// 此处为初值，实际机型应根据地面静止测试后通过串口校准。
-static float hover_position_x = 0.0f;
-static float hover_position_y = 0.0f;
-static float hover_target_x = 0.0f;
-static float hover_target_y = 0.0f;
-static float hover_yaw_target = 0.0f;
-static float hover_velocity_x = 0.0f;
-static float hover_velocity_y = 0.0f;
+float dpixelx_previous = 0;
+float dpixely_previous = 0;
 
+static TickType_t lastTick = 0;
+static uint8_t outlierCount = 0;
+static float stdFlow = 2.0f;
 PMW3901_Data_Type position_data = {0};
 
 // 俯仰角：位置外环 -> 角速度内环
@@ -262,165 +273,80 @@ PID_Type pid_hover_roll_in = {.kp = 0.7f, .ki = 0.0f, .kd = 0.04f, .dt = DT};
 PID_Type pid_hover_yaw_out = {.kp = -0.8f, .ki = 0.0f, .kd = 0.10f, .dt = DT};
 PID_Type pid_hover_yaw_in = {.kp = -1.2f, .ki = 0.0f, .kd = 0.06f, .dt = DT};
 
-static uint8_t pmw_frame_initialized = 0;
-static uint8_t pmw_last_motion = 0;
-static int16_t pmw_last_delta_x = 0;
-static int16_t pmw_last_delta_y = 0;
-static TickType_t pmw_last_tick = 0;
-static float pmw_frame_dt = DT;
-
 /**
- * @brief 重置悬停状态
+ * @brief 悬停姿态PID控制，初始化PMW3901数据
+ * 
+ * @return uint8_t 1:成功 0:失败
  */
-static void App_Flight_Reset_Hover(void)
+static uint8_t App_Flight_Ctrl_PMW3901_Data_Init(void)
 {
-    hover_position_x = 0.0f;
-    hover_position_y = 0.0f;
-    hover_target_x = 0.0f;
-    hover_target_y = 0.0f;
-    hover_yaw_target = euler_angle.yaw;
-    hover_velocity_x = 0.0f;
-    hover_velocity_y = 0.0f;
-
-    pmw_frame_initialized = 0;
-    pmw_last_motion = 0;
-    pmw_last_delta_x = 0;
-    pmw_last_delta_y = 0;
-    pmw_last_tick = 0;
-    pmw_frame_dt = DT;
-
-    Com_PID_Reset(&pid_hover_pitch_out);
-    Com_PID_Reset(&pid_hover_pitch_in);
-    Com_PID_Reset(&pid_hover_roll_out);
-    Com_PID_Reset(&pid_hover_roll_in);
-    Com_PID_Reset(&pid_hover_yaw_out);
-    Com_PID_Reset(&pid_hover_yaw_in);
-}
-
-
-static uint8_t App_Flight_Update_Optical_Flow(void)
-{
-    TickType_t now_tick = xTaskGetTickCount();
-
     Int_PMW3901_Get_Data(&position_data);
+    // Flip motion information to comply with sensor mounting
+    // (might need to be changed if mounted differently)
+    int16_t accpx = position_data.delta_x;
+    int16_t accpy = position_data.delta_y;
 
-    if (!pmw_frame_initialized)
-    {
-        pmw_frame_initialized = 1;
-        pmw_last_motion = position_data.motion;
-        pmw_last_delta_x = position_data.delta_x;
-        pmw_last_delta_y = position_data.delta_y;
-        pmw_last_tick = now_tick;
-        pmw_frame_dt = DT;
+    // Outlier removal
+    if (abs(accpx) < OUTLIER_LIMIT && abs(accpy) < OUTLIER_LIMIT) {
+        // The standard deviation is fitted by measurements flying over low and high texture 
+        //   and looking at the shutter time
+        float shutter_f = (float)position_data.shutter;
+        stdFlow=0.0007984f * shutter_f + 0.4335f;
 
-        if (position_data.motion == 48)
-        {
-            hover_velocity_x = 0.0f;
-            hover_velocity_y = 0.0f;
-            return 3;
+        // The formula with the amount of features instead
+        // float squal_f = (float)position_data.squal;
+        // stdFlow =  -0.01257f * squal_f + 4.406f;
+    
+        if (stdFlow < 0.1f) stdFlow=0.1f;
+    
+        // Form flow measurement struct and push into the EKF
+        flowMeasurement_t flowData;
+        flowData.stdDevX = stdFlow;    // [pixels] should perhaps be made larger?
+        flowData.stdDevY = stdFlow;    // [pixels] should perhaps be made larger?
+
+        flowData.dt = DT;
+
+#if defined(USE_MA_SMOOTHING)
+        // Use MA Smoothing
+        pixelAverages.averageX[pixelAverages.ptr] = (float)accpx;
+        pixelAverages.averageY[pixelAverages.ptr] = (float)accpy;
+
+        float meanX;
+        float meanY;
+
+        Com_Tool_mean_f32(pixelAverages.averageX, AVERAGE_HISTORY_LENGTH, &meanX);
+        Com_Tool_mean_f32(pixelAverages.averageY, AVERAGE_HISTORY_LENGTH, &meanY);
+
+        pixelAverages.ptr = (pixelAverages.ptr + 1) % AVERAGE_HISTORY_LENGTH;
+
+        flowData.dpixelx = (float)meanX;   // [pixels]
+        flowData.dpixely = (float)meanY;   // [pixels]
+#elif defined(USE_LP_FILTER)
+        // Use LP filter measurements
+        flowData.dpixelx = Common_Filter_LowPassf((float)accpx, dpixelx_previous, LP_CONSTANT);
+        flowData.dpixely = Common_Filter_LowPassf((float)accpy, dpixely_previous, LP_CONSTANT);
+        dpixelx_previous = flowData.dpixelx;
+        dpixely_previous = flowData.dpixely;
+#else
+        // Use raw measurements
+        flowData.dpixelx = (float)accpx;
+        flowData.dpixely = (float)accpy;
+#endif
+
+        // Push measurements into the estimator
+        if (position_data.motion == 0xB0) {
+            TickType_t currTick = xTaskGetTickCount();
+            if(lastTick != 0)
+            {
+                flowData.dt = (currTick - lastTick) * 0.001f;
+            }
+            lastTick = currTick;
+            return 1;
         }
-    }
-    else
-    {
-        // 飞控读取频率高于光流帧频率时，相同运动帧只处理一次。
-        if (position_data.motion == pmw_last_motion &&
-            position_data.delta_x == pmw_last_delta_x &&
-            position_data.delta_y == pmw_last_delta_y)
-        {
-            return 4;
-        }
-
-        TickType_t elapsed_ticks = now_tick - pmw_last_tick;
-        pmw_last_motion = position_data.motion;
-        pmw_last_delta_x = position_data.delta_x;
-        pmw_last_delta_y = position_data.delta_y;
-        pmw_last_tick = now_tick;
-
-        pmw_frame_dt = (float)elapsed_ticks / (float)configTICK_RATE_HZ;
-        if (pmw_frame_dt < 0.001f)
-            pmw_frame_dt = DT;
-        if (pmw_frame_dt > 0.100f)
-            pmw_frame_dt = 0.100f;
-    }
-
-    // motion=48 表示传感器正常运行但本帧未检测到运动。
-    if (position_data.motion == 48)
-    {
-        hover_velocity_x = hover_velocity_x * (1.0f - HOVER_VEL_FILTER_WEIGHT);
-        hover_velocity_y = hover_velocity_y * (1.0f - HOVER_VEL_FILTER_WEIGHT);
-        return 3;
-    }
-
-    if (position_data.squal < 20)
+    } else {
+        outlierCount++;
         return 0;
-
-    if (!Int_VL53L1X_Is_Data_Ready())
-        return 0;
-
-    float curr_height_m = Int_VL53L1X_Get_Distance() * 0.001f;
-
-    float gyro_x_dps = (gyro_accel_data.gyro.gyro_x / 16.384f);
-    float gyro_y_dps = (gyro_accel_data.gyro.gyro_y / 16.384f);
-
-    float gyro_x_rps = gyro_x_dps * DEG_TO_RAD;
-    float gyro_y_rps = gyro_y_dps * DEG_TO_RAD;
-
-    // 位移增量除以真实帧周期，得到水平速度。
-    float raw_vx = ((float)position_data.delta_x / pmw_frame_dt)
-                 * PMW3901_FLOW_SCALE_X * curr_height_m;
-    float raw_vy = ((float)position_data.delta_y / pmw_frame_dt)
-                 * PMW3901_FLOW_SCALE_Y * curr_height_m;
-
-    // 减去俯仰、横滚角速度在传感器平面产生的光流。
-    float velocity_x = raw_vx - gyro_y_rps * curr_height_m;
-    float velocity_y = raw_vy - gyro_x_rps * curr_height_m;
-
-    hover_velocity_x = Common_Filter_LowPassf(velocity_x, hover_velocity_x, HOVER_VEL_FILTER_WEIGHT);
-    hover_velocity_y = Common_Filter_LowPassf(velocity_y, hover_velocity_y, HOVER_VEL_FILTER_WEIGHT);
-    return 2;
-}
-
-static void App_Flight_Update_Position_Estimate(float frame_dt)
-{
-    float yaw_rad = euler_angle.yaw * DEG_TO_RAD;
-    float cos_yaw = cosf(yaw_rad);
-    float sin_yaw = sinf(yaw_rad);
-
-    // 将机体坐标系速度旋转到世界坐标系积分。
-    float world_vx = hover_velocity_x * cos_yaw - hover_velocity_y * sin_yaw;
-    float world_vy = hover_velocity_x * sin_yaw + hover_velocity_y * cos_yaw;
-
-    hover_position_x += world_vx * frame_dt;
-    hover_position_y += world_vy * frame_dt;
-
-    hover_position_x = Com_Tool_FLOAT_Limit(hover_position_x, HOVER_POSITION_CLAMP_M);
-    hover_position_y = Com_Tool_FLOAT_Limit(hover_position_y, HOVER_POSITION_CLAMP_M);
-}
-
-static void App_Flight_Update_Manual_Position_Target(void)
-{
-    float pitch_cmd = ((float)remote_ctrl_data.pitch - 500.0f) / 500.0f;
-    float roll_cmd = ((float)remote_ctrl_data.roll - 500.0f) / 500.0f;
-
-    if (fabsf(pitch_cmd) < 0.10f) pitch_cmd = 0.0f;
-    if (fabsf(roll_cmd) < 0.10f) roll_cmd = 0.0f;
-
-    float body_target_vx = roll_cmd * HOVER_MANUAL_SPEED_M_S;
-    float body_target_vy = -pitch_cmd * HOVER_MANUAL_SPEED_M_S;
-
-    float yaw_rad = euler_angle.yaw * DEG_TO_RAD;
-    float cos_yaw = cosf(yaw_rad);
-    float sin_yaw = sinf(yaw_rad);
-
-    hover_target_x += (body_target_vx * cos_yaw - body_target_vy * sin_yaw) * DT;
-    hover_target_y += (body_target_vx * sin_yaw + body_target_vy * cos_yaw) * DT;
-
-    hover_target_x = Com_Tool_FLOAT_Limit(hover_target_x, HOVER_POSITION_CLAMP_M);
-    hover_target_y = Com_Tool_FLOAT_Limit(hover_target_y, HOVER_POSITION_CLAMP_M);
-
-    float yaw_cmd = ((float)remote_ctrl_data.yaw - 500.0f) / 500.0f;
-    if (fabsf(yaw_cmd) < 0.10f) yaw_cmd = 0.0f;
-    hover_yaw_target += yaw_cmd * HOVER_MAX_YAW_RATE_DEG_S * DT;
+    }
 }
 
 /**
@@ -428,49 +354,13 @@ static void App_Flight_Update_Manual_Position_Target(void)
  */
 void App_Flight_Ctrl_PID_Hover(void)
 {
-    App_Flight_Update_Manual_Position_Target();
-
-    uint8_t optical_status = App_Flight_Update_Optical_Flow();
-    if (optical_status == 2 || optical_status == 3)
+    uint8_t hasData = App_Flight_Ctrl_PMW3901_Data_Init();
+    if(!hasData)
     {
-        App_Flight_Update_Position_Estimate(pmw_frame_dt);
-    }
-    else if (optical_status == 0)
-    {
-        hover_target_x = hover_position_x;
-        hover_target_y = hover_position_y;
-        Com_PID_Reset(&pid_hover_pitch_out);
-        Com_PID_Reset(&pid_hover_roll_out);
+        // TODO 无有效数据的处理逻辑
+        return;
     }
 
-    //俯仰：世界/Y轴位置外环，陀螺Y轴角速度内环
-    pid_hover_pitch_out.target = hover_target_y;
-    pid_hover_pitch_out.measure = hover_position_y;
-    Com_PID_Calc(&pid_hover_pitch_out);
-    pid_hover_pitch_out.output = Com_Tool_FLOAT_Limit(pid_hover_pitch_out.output, HOVER_MAX_TILT_DEG);
-    pid_hover_pitch_in.target = pid_hover_pitch_out.output;
-    pid_hover_pitch_in.measure = (gyro_accel_data.gyro.gyro_y / 16.384);
-    Com_PID_Calc(&pid_hover_pitch_in);
-
-    //横滚：世界/X轴位置外环，陀螺X轴角速度内环
-    pid_hover_roll_out.target = hover_target_x;
-    pid_hover_roll_out.measure = hover_position_x;
-    Com_PID_Calc(&pid_hover_roll_out);
-    pid_hover_roll_out.output = Com_Tool_FLOAT_Limit(pid_hover_roll_out.output, HOVER_MAX_TILT_DEG);
-    pid_hover_roll_in.target = pid_hover_roll_out.output;
-    pid_hover_roll_in.measure = (gyro_accel_data.gyro.gyro_x / 16.384);
-    Com_PID_Calc(&pid_hover_roll_in);
-
-    //偏航保持进入悬停时的航向，遥控航向杆用于旋转目标
-    float yaw_error = hover_yaw_target - euler_angle.yaw;
-    if (yaw_error > 180.0f) yaw_error -= 360.0f;
-    if (yaw_error < -180.0f) yaw_error += 360.0f;
-    pid_hover_yaw_out.target = 0.0f;
-    pid_hover_yaw_out.measure = yaw_error;
-    Com_PID_Calc(&pid_hover_yaw_out);
-    pid_hover_yaw_in.target = pid_hover_yaw_out.output;
-    pid_hover_yaw_in.measure = (gyro_accel_data.gyro.gyro_z / 16.384);
-    Com_PID_Calc(&pid_hover_yaw_in);
 }
 
 /**
@@ -545,8 +435,6 @@ static void App_Flight_Locked_Posture(void)
     Com_PID_Reset(&pid_roll_in);
     Com_PID_Reset(&pid_yaw_out);
     Com_PID_Reset(&pid_yaw_in);
-    
-    App_Flight_Reset_Hover();
 }
 
 static void App_Flight_Decelerate_Posture(void)
