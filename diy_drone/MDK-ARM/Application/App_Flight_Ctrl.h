@@ -15,7 +15,9 @@
 #define LOW_PASS_WEIGHT             0.15f
 #define DT                          0.006f
 
-#define DEG_TO_RAD                  0.01745329f // 3.1415926f / 180.0f
+#define PI                          3.141592653f
+#define DEG_TO_RAD                  (PI/180.0f)
+#define RAD_TO_DEG                  (180.0f/PI)
 
 /**
  * @brief 初始化飞行控制相关的模块

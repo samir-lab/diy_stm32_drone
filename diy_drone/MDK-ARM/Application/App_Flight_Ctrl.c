@@ -233,7 +233,6 @@ void App_Flight_Ctrl_PID_VL53LX(void)
 /* ========================= 悬停状态估计与控制 ========================= */
 /** Flow measurement**/
 typedef struct {
-    uint32_t timestamp;
     float dpixelx;  // Accumulated pixel count x
     float dpixely;  // Accumulated pixel count y
     float dpixel[2];  // Accumulated pixel count
@@ -241,6 +240,43 @@ typedef struct {
     float stdDevY;      // Measurement standard deviation
     float dt;           // Time during which pixels were accumulated
 } flowMeasurement_t;
+
+// Indexes to access the quad's state, stored as a column vector
+typedef enum
+{
+  KC_STATE_X, KC_STATE_Y, KC_STATE_Z, KC_STATE_PX, KC_STATE_PY, KC_STATE_PZ, KC_STATE_D0, KC_STATE_D1, KC_STATE_D2, KC_STATE_DIM
+} kalmanCoreStateIdx_t;
+
+// The data used by the kalman core implementation.
+typedef struct {
+  /**
+   * Quadrocopter State
+   *
+   * The internally-estimated state is:
+   * - X, Y, Z: the quad's position in the global frame
+   * - PX, PY, PZ: the quad's velocity in its body frame
+   * - D0, D1, D2: attitude error
+   *
+   * For more information, refer to the paper
+   */
+  float S[KC_STATE_DIM];
+
+  // The quad's attitude as a quaternion (w,x,y,z)
+  // We store as a quaternion to allow easy normalization (in comparison to a rotation matrix),
+  // while also being robust against singularities (in comparison to euler angles)
+  float q[4];
+
+  // The quad's attitude as a rotation matrix (used by the prediction, updated by the finalization)
+  float R[3][3];
+
+  // The covariance matrix
+  float P[KC_STATE_DIM][KC_STATE_DIM];
+  matrix_instance_f32 Pm;
+
+} kalmanCoreData_t;
+
+#define MAX_COVARIANCE (100)
+#define MIN_COVARIANCE (1e-6f)
 #define AVERAGE_HISTORY_LENGTH 4
 #define OUTLIER_LIMIT 100
 #define LP_CONSTANT 0.8f
@@ -262,6 +298,12 @@ static TickType_t lastTick = 0;
 static uint8_t outlierCount = 0;
 static float stdFlow = 2.0f;
 PMW3901_Data_Type position_data = {0};
+kalmanCoreData_t kalman_code_data = {0};
+flowMeasurement_t flowData = {0};
+static float predictedNX;
+static float predictedNY;
+static float measuredNX;
+static float measuredNY;
 
 // 俯仰角：位置外环 -> 角速度内环
 PID_Type pid_hover_pitch_out = {.kp = -0.8f, .ki = 0.02f, .kd = 0.12f, .dt = DT};
@@ -300,7 +342,6 @@ static uint8_t App_Flight_Ctrl_PMW3901_Data_Init(void)
         if (stdFlow < 0.1f) stdFlow=0.1f;
     
         // Form flow measurement struct and push into the EKF
-        flowMeasurement_t flowData;
         flowData.stdDevX = stdFlow;    // [pixels] should perhaps be made larger?
         flowData.stdDevY = stdFlow;    // [pixels] should perhaps be made larger?
 
@@ -345,8 +386,186 @@ static uint8_t App_Flight_Ctrl_PMW3901_Data_Init(void)
         }
     } else {
         outlierCount++;
-        return 0;
     }
+    return 0;
+}
+
+
+static void App_Flight_Ctrl_Hover_Scalar_Update(kalmanCoreData_t* this, matrix_instance_f32 *Hm, float error, float stdMeasNoise)
+{
+    // The Kalman gain as a column vector
+    static float K[KC_STATE_DIM];
+    static matrix_instance_f32 Km = {KC_STATE_DIM, 1, (float *)K};
+
+    // Temporary matrices for the covariance updates
+    static float tmpNN1d[KC_STATE_DIM * KC_STATE_DIM];
+    static matrix_instance_f32 tmpNN1m = {KC_STATE_DIM, KC_STATE_DIM, tmpNN1d};
+
+    static float tmpNN2d[KC_STATE_DIM * KC_STATE_DIM];
+    static matrix_instance_f32 tmpNN2m = {KC_STATE_DIM, KC_STATE_DIM, tmpNN2d};
+
+    static float tmpNN3d[KC_STATE_DIM * KC_STATE_DIM];
+    static matrix_instance_f32 tmpNN3m = {KC_STATE_DIM, KC_STATE_DIM, tmpNN3d};
+
+    static float HTd[KC_STATE_DIM * 1];
+    static matrix_instance_f32 HTm = {KC_STATE_DIM, 1, HTd};
+
+    static float PHTd[KC_STATE_DIM * 1];
+    static matrix_instance_f32 PHTm = {KC_STATE_DIM, 1, PHTd};
+
+    // ====== INNOVATION COVARIANCE ======
+
+    Com_Tool_mat_trans_f32(Hm, &HTm);
+    Com_Tool_mat_mult_f32(&this->Pm, &HTm, &PHTm); // PH'
+    float R = stdMeasNoise*stdMeasNoise;
+    float HPHR = R; // HPH' + R
+    for (int i=0; i<KC_STATE_DIM; i++) { // Add the element of HPH' to the above
+        HPHR += Hm->pData[i]*PHTd[i]; // this obviously only works if the update is scalar (as in this function)
+    }
+
+    // ====== MEASUREMENT UPDATE ======
+    // Calculate the Kalman gain and perform the state update
+    for (int i=0; i<KC_STATE_DIM; i++) {
+        K[i] = PHTd[i]/HPHR; // kalman gain = (PH' (HPH' + R )^-1)
+        this->S[i] = this->S[i] + K[i] * error; // state update
+    }
+    
+
+    // ====== COVARIANCE UPDATE ======
+    Com_Tool_mat_mult_f32(&Km, Hm, &tmpNN1m); // KH
+    for (int i=0; i<KC_STATE_DIM; i++) { tmpNN1d[KC_STATE_DIM*i+i] -= 1; } // KH - I
+    Com_Tool_mat_trans_f32(&tmpNN1m, &tmpNN2m); // (KH - I)'
+    Com_Tool_mat_mult_f32(&tmpNN1m, &this->Pm, &tmpNN3m); // (KH - I)*P
+    Com_Tool_mat_mult_f32(&tmpNN3m, &tmpNN2m, &this->Pm); // (KH - I)*P*(KH - I)'
+    
+    // add the measurement variance and ensure boundedness and symmetry
+    // TODO: Why would it hit these bounds? Needs to be investigated.
+    for (int i=0; i<KC_STATE_DIM; i++) {
+        for (int j=i; j<KC_STATE_DIM; j++) {
+            float v = K[i] * R * K[j];
+            float p = 0.5f*this->P[i][j] + 0.5f*this->P[j][i] + v; // add measurement noise
+            if (isnan(p) || p > MAX_COVARIANCE) {
+                this->P[i][j] = this->P[j][i] = MAX_COVARIANCE;
+            } else if ( i==j && p < MIN_COVARIANCE ) {
+                this->P[i][j] = this->P[j][i] = MIN_COVARIANCE;
+            } else {
+                this->P[i][j] = this->P[j][i] = p;
+            }
+        }
+    }
+}
+
+
+static void App_Flight_Ctrl_Hover_Finalize(kalmanCoreData_t* this)
+{
+  // Matrix to rotate the attitude covariances once updated
+  static float A[KC_STATE_DIM][KC_STATE_DIM];
+  static matrix_instance_f32 Am = {KC_STATE_DIM, KC_STATE_DIM, (float *)A};
+
+  // Temporary matrices for the covariance updates
+  static float tmpNN1d[KC_STATE_DIM * KC_STATE_DIM];
+  static matrix_instance_f32 tmpNN1m = {KC_STATE_DIM, KC_STATE_DIM, tmpNN1d};
+
+  static float tmpNN2d[KC_STATE_DIM * KC_STATE_DIM];
+  static matrix_instance_f32 tmpNN2m = {KC_STATE_DIM, KC_STATE_DIM, tmpNN2d};
+
+  // Incorporate the attitude error (Kalman filter state) with the attitude
+  float v0 = this->S[KC_STATE_D0];
+  float v1 = this->S[KC_STATE_D1];
+  float v2 = this->S[KC_STATE_D2];
+
+  // Move attitude error into attitude if any of the angle errors are large enough
+  if ((fabsf(v0) > 0.1e-3f || fabsf(v1) > 0.1e-3f || fabsf(v2) > 0.1e-3f) && (fabsf(v0) < 10 && fabsf(v1) < 10 && fabsf(v2) < 10))
+  {
+    float angle = sqrtf(v0*v0 + v1*v1 + v2*v2);
+    float ca = Com_Tool_cos_f32(angle / 2.0f);
+    float sa = Com_Tool_sin_f32(angle / 2.0f);
+    float dq[4] = {ca, sa * v0 / angle, sa * v1 / angle, sa * v2 / angle};
+
+    // rotate the quad's attitude by the delta quaternion vector computed above
+    float tmpq0 = dq[0] * this->q[0] - dq[1] * this->q[1] - dq[2] * this->q[2] - dq[3] * this->q[3];
+    float tmpq1 = dq[1] * this->q[0] + dq[0] * this->q[1] + dq[3] * this->q[2] - dq[2] * this->q[3];
+    float tmpq2 = dq[2] * this->q[0] - dq[3] * this->q[1] + dq[0] * this->q[2] + dq[1] * this->q[3];
+    float tmpq3 = dq[3] * this->q[0] + dq[2] * this->q[1] - dq[1] * this->q[2] + dq[0] * this->q[3];
+
+    // normalize and store the result
+    float norm = sqrtf(tmpq0 * tmpq0 + tmpq1 * tmpq1 + tmpq2 * tmpq2 + tmpq3 * tmpq3);
+    this->q[0] = tmpq0 / norm;
+    this->q[1] = tmpq1 / norm;
+    this->q[2] = tmpq2 / norm;
+    this->q[3] = tmpq3 / norm;
+
+    /** Rotate the covariance, since we've rotated the body
+     *
+     * This comes from a second order approximation to:
+     * Sigma_post = exps(-d) Sigma_pre exps(-d)'
+     *            ~ (I + [[-d]] + [[-d]]^2 / 2) Sigma_pre (I + [[-d]] + [[-d]]^2 / 2)'
+     * where d is the attitude error expressed as Rodriges parameters, ie. d = tan(|v|/2)*v/|v|
+     *
+     * As derived in "Covariance Correction Step for Kalman Filtering with an Attitude"
+     * http://arc.aiaa.org/doi/abs/10.2514/1.G000848
+     */
+
+    float d0 = v0/2; // the attitude error vector (v0,v1,v2) is small,
+    float d1 = v1/2; // so we use a first order approximation to d0 = tan(|v0|/2)*v0/|v0|
+    float d2 = v2/2;
+
+    A[KC_STATE_X][KC_STATE_X] = 1;
+    A[KC_STATE_Y][KC_STATE_Y] = 1;
+    A[KC_STATE_Z][KC_STATE_Z] = 1;
+
+    A[KC_STATE_PX][KC_STATE_PX] = 1;
+    A[KC_STATE_PY][KC_STATE_PY] = 1;
+    A[KC_STATE_PZ][KC_STATE_PZ] = 1;
+
+    A[KC_STATE_D0][KC_STATE_D0] =  1 - d1*d1/2 - d2*d2/2;
+    A[KC_STATE_D0][KC_STATE_D1] =  d2 + d0*d1/2;
+    A[KC_STATE_D0][KC_STATE_D2] = -d1 + d0*d2/2;
+
+    A[KC_STATE_D1][KC_STATE_D0] = -d2 + d0*d1/2;
+    A[KC_STATE_D1][KC_STATE_D1] =  1 - d0*d0/2 - d2*d2/2;
+    A[KC_STATE_D1][KC_STATE_D2] =  d0 + d1*d2/2;
+
+    A[KC_STATE_D2][KC_STATE_D0] =  d1 + d0*d2/2;
+    A[KC_STATE_D2][KC_STATE_D1] = -d0 + d1*d2/2;
+    A[KC_STATE_D2][KC_STATE_D2] = 1 - d0*d0/2 - d1*d1/2;
+
+    Com_Tool_mat_trans_f32(&Am, &tmpNN1m); // A'
+    Com_Tool_mat_mult_f32(&Am, &this->Pm, &tmpNN2m); // AP
+    Com_Tool_mat_mult_f32(&tmpNN2m, &tmpNN1m, &this->Pm); //APA'
+  }
+
+  // convert the new attitude to a rotation matrix, such that we can rotate body-frame velocity and acc
+  this->R[0][0] = this->q[0] * this->q[0] + this->q[1] * this->q[1] - this->q[2] * this->q[2] - this->q[3] * this->q[3];
+  this->R[0][1] = 2 * this->q[1] * this->q[2] - 2 * this->q[0] * this->q[3];
+  this->R[0][2] = 2 * this->q[1] * this->q[3] + 2 * this->q[0] * this->q[2];
+
+  this->R[1][0] = 2 * this->q[1] * this->q[2] + 2 * this->q[0] * this->q[3];
+  this->R[1][1] = this->q[0] * this->q[0] - this->q[1] * this->q[1] + this->q[2] * this->q[2] - this->q[3] * this->q[3];
+  this->R[1][2] = 2 * this->q[2] * this->q[3] - 2 * this->q[0] * this->q[1];
+
+  this->R[2][0] = 2 * this->q[1] * this->q[3] - 2 * this->q[0] * this->q[2];
+  this->R[2][1] = 2 * this->q[2] * this->q[3] + 2 * this->q[0] * this->q[1];
+  this->R[2][2] = this->q[0] * this->q[0] - this->q[1] * this->q[1] - this->q[2] * this->q[2] + this->q[3] * this->q[3];
+
+  // reset the attitude error
+  this->S[KC_STATE_D0] = 0;
+  this->S[KC_STATE_D1] = 0;
+  this->S[KC_STATE_D2] = 0;
+
+  // enforce symmetry of the covariance matrix, and ensure the values stay bounded
+  for (int i=0; i<KC_STATE_DIM; i++) {
+    for (int j=i; j<KC_STATE_DIM; j++) {
+      float p = 0.5f*this->P[i][j] + 0.5f*this->P[j][i];
+      if (isnan(p) || p > MAX_COVARIANCE) {
+        this->P[i][j] = this->P[j][i] = MAX_COVARIANCE;
+      } else if ( i==j && p < MIN_COVARIANCE ) {
+        this->P[i][j] = this->P[j][i] = MIN_COVARIANCE;
+      } else {
+        this->P[i][j] = this->P[j][i] = p;
+      }
+    }
+  }
 }
 
 /**
@@ -360,7 +579,67 @@ void App_Flight_Ctrl_PID_Hover(void)
         // TODO 无有效数据的处理逻辑
         return;
     }
+    // ~~~ Camera constants ~~~
+    // The angle of aperture is guessed from the raw data register and thankfully look to be symmetric
+    float Npix = 30.0;                      // [pixels] (same in x and y)
+    // float thetapix = DEG_TO_RAD * 4.0f;     // [rad]    (same in x and y)
+    float thetapix = DEG_TO_RAD * 4.2f;
 
+    // ~~~ Body rates ~~~
+    // TODO check if this is feasible or if some filtering has to be done
+    float omegax_b = gyro_accel_data.gyro.gyro_x * DEG_TO_RAD;
+    float omegay_b = gyro_accel_data.gyro.gyro_y * DEG_TO_RAD;
+
+    float dx_g = kalman_code_data.S[KC_STATE_PX];
+    float dy_g = kalman_code_data.S[KC_STATE_PY];
+    float z_g = 0.0;
+    // Saturate elevation in prediction and correction to avoid singularities
+    if ( kalman_code_data.S[KC_STATE_Z] < 0.1f ) {
+        z_g = 0.1;
+    } else {
+        z_g = kalman_code_data.S[KC_STATE_Z];
+    }
+
+    // ~~~ X velocity prediction and update ~~~
+    // predics the number of accumulated pixels in the x-direction
+    float omegaFactor = 1.25f;
+    float hx[KC_STATE_DIM] = {0};
+    matrix_instance_f32 Hx = {1, KC_STATE_DIM, hx};
+    predictedNX = (flowData.dt * Npix / thetapix ) * ((dx_g * kalman_code_data.R[2][2] / z_g) - omegaFactor * omegay_b);
+    measuredNX = flowData.dpixelx;
+
+    // derive measurement equation with respect to dx (and z?)
+    hx[KC_STATE_Z] = (Npix * flowData.dt / thetapix) * ((kalman_code_data.R[2][2] * dx_g) / (-z_g * z_g));
+    hx[KC_STATE_PX] = (Npix * flowData.dt / thetapix) * (kalman_code_data.R[2][2] / z_g);
+
+    //First update
+    App_Flight_Ctrl_Hover_Scalar_Update(&kalman_code_data, &Hx, measuredNX-predictedNX, flowData.stdDevX);
+
+    // ~~~ Y velocity prediction and update ~~~
+    float hy[KC_STATE_DIM] = {0};
+    matrix_instance_f32 Hy = {1, KC_STATE_DIM, hy};
+    predictedNY = (flowData.dt * Npix / thetapix ) * ((dy_g * kalman_code_data.R[2][2] / z_g) + omegaFactor * omegax_b);
+    measuredNY = flowData.dpixely;
+
+    // derive measurement equation with respect to dy (and z?)
+    hy[KC_STATE_Z] = (Npix * flowData.dt / thetapix) * ((kalman_code_data.R[2][2] * dy_g) / (-z_g * z_g));
+    hy[KC_STATE_PY] = (Npix * flowData.dt / thetapix) * (kalman_code_data.R[2][2] / z_g);
+
+    // Second update
+    App_Flight_Ctrl_Hover_Scalar_Update(&kalman_code_data, &Hy, measuredNY-predictedNY, flowData.stdDevY);
+
+    // kalmanCoreFinalize
+    App_Flight_Ctrl_Hover_Finalize(&kalman_code_data);
+
+    // 后面怎么移植？？
+    /**
+     * 我现在在移植crazyfile的光流悬停模块的代码到我的项目中
+     * 移植到kalmanCoreFinalize后，不知道该如何移植了
+     * 
+     * 我的项目使用的是stm32f103c8t6主控，代码架构和crazyfile库的差别很大，我想移植它的代码，兼容到我的代码框架
+     * 你帮我看看，我接下来应该怎么改代码呢，我之前移植的代码部分有没有问题
+     * 
+     */
 }
 
 /**
