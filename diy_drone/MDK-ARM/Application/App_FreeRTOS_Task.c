@@ -61,19 +61,11 @@ void App_FreeRTOS_Start(void)
 
 void power_task(void *args)
 {
+    TickType_t last_wake_time = xTaskGetTickCount();
     while(1){
-        // 阻塞10秒等待任务通知
-        uint32_t res = ulTaskNotifyTake(pdTRUE, POWER_TASK_PERIOD);
-        if(res != 0)
-        {
-            // 收到通知，执行关机操作
-            Int_IP5305T_Shutdown();
-        }
-        else
-        {
-            // 超时未收到通知，执行启动操作
-            Int_IP5305T_Start();
-        }
+        // 每10s执行一次 => 防止进入睡眠模式
+        vTaskDelayUntil(&last_wake_time, POWER_TASK_PERIOD);
+        Int_IP5305T_Start();
     }
 }
 
@@ -196,10 +188,7 @@ void comm_task(void *args)
         // 4.处理关机命令
         if(remote_ctrl_data.shutdown == 1)
         {
-            // 使用freeRTOS的直接任务通知 => 通知电源任务，执行关机操作
-            xTaskNotifyGive(power_task_handle);
-            // 关机后不再处理数据，避免重复触发关机动作
-            break;
+            flight_state = FLIGHT_FAULT;
         }
         // 5.处理飞行状态
         App_Check_Flight_State();

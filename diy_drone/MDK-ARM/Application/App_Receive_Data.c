@@ -298,6 +298,8 @@ void App_Check_Flight_State(void)
             }
             break;
         case FLIGHT_FAULT:
+            // 目标高度
+            fixed_height_target = 40;
             // 处理故障失联
             vTaskDelay(10000);
             flight_state = FLIGHT_IDLE;
