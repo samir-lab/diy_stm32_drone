@@ -185,12 +185,7 @@ void comm_task(void *args)
         App_Send_Data();
         // 3.检查遥控器连接状态
         App_Check_Remote_State(res);
-        // 4.处理关机命令
-        if(remote_ctrl_data.shutdown == 1)
-        {
-            flight_state = FLIGHT_FAULT;
-        }
-        // 5.处理飞行状态
+        // 4.处理飞行状态
         App_Check_Flight_State();
     }
 }

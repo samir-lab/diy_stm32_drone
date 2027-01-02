@@ -243,6 +243,11 @@ extern Flight_State flight_state;
 extern uint16_t fixed_height_target;
 void App_Check_Flight_State(void)
 {
+    // 处理关机命令
+    if(remote_ctrl_data.shutdown == 1)
+    {
+        flight_state = FLIGHT_FAULT;
+    }
     switch (flight_state)
     {
         case FLIGHT_IDLE:
@@ -300,9 +305,6 @@ void App_Check_Flight_State(void)
         case FLIGHT_FAULT:
             // 目标高度
             fixed_height_target = 40;
-            // 处理故障失联
-            vTaskDelay(10000);
-            flight_state = FLIGHT_IDLE;
             break;
         default:
             break;

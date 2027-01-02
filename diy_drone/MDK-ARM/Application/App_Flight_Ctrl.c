@@ -165,8 +165,8 @@ void App_Flight_Ctrl_PID_MPU6050(void)
     // PID控制算法实现
     // 1. 俯仰角
     // 1.1 外环，需要目标角度和测量角度
-    // 外环的目标值 => 数值转换 => 遥控器数值范围是0-1000，需要转换为[-500,500]，并控制俯仰角范围在[-20,20]之间，单位为度°
-    pid_pitch_out.target = (remote_ctrl_data.pitch - 500) / 25.0;
+    // 外环的目标值 => 数值转换 => 遥控器数值范围是0-1000，需要转换为[-500,500]，并控制俯仰角范围在[-30,30]之间，单位为度°
+    pid_pitch_out.target = (remote_ctrl_data.pitch - 500) / 30.0;
     // 外环的测量值 => 当前的俯仰角
 	pid_pitch_out.measure = euler_angle.pitch;
 
@@ -179,7 +179,7 @@ void App_Flight_Ctrl_PID_MPU6050(void)
 
     // 2.横滚角
     // 2.1 外环，需要目标角度和测量角度
-	pid_roll_out.target = (remote_ctrl_data.roll - 500) / 25.0;
+	pid_roll_out.target = (remote_ctrl_data.roll - 500) / 30.0;
 	pid_roll_out.measure = euler_angle.roll;
 
     // 2.2 内环，需要测量角速度
@@ -332,7 +332,7 @@ static void App_Flight_Locked_Posture(void)
 static void App_Flight_Check_Posture(void)
 {
     uint16_t curr_height = Int_VL53L1X_Get_Distance();
-    if(curr_height < fixed_height_target){
+    if(curr_height <= fixed_height_target){
         App_Flight_Locked_Posture();
         flight_state = FLIGHT_IDLE;
     }
